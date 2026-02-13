@@ -5,7 +5,7 @@ import { useSearchParams, useNavigate } from "react-router";
 import { getStoredTheme, setStoredBgColor, setStoredTheme, Theme } from "../../theme";
 import "@excalidraw/excalidraw/index.css";
 import { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import { Button, TextInput, Modal, Stack, Text, Menu, ScrollArea, Box, ActionIcon, Tooltip, Indicator, Group } from "@mantine/core";
+import { Button, TextInput, Modal, Stack, Text, Menu, ScrollArea, Box, ActionIcon, Tooltip, Indicator, Group, Select, Alert, Badge, Divider } from "@mantine/core";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   AlertCircle,
@@ -19,8 +19,20 @@ import {
   Loading01FreeIcons
 } from "@hugeicons/core-free-icons";
 import { Shell } from "../../components/shell";
+import { buildDiffEntries, mergeElements } from "./merge-utils";
 
 type SyncStatus = "saved" | "syncing" | "error" | "loading";
+
+type ExcalidrawDoc = {
+  elements: any[];
+  appState: Record<string, any>;
+};
+
+type DiffEntry = {
+  id: string;
+  type: "added" | "removed" | "modified";
+  elementType: string;
+};
 
 // Helper to make branch names look "Normal" (e.g. arch_v1 -> Arch V1)
 const formatBranchName = (name: string) => {
@@ -136,6 +148,12 @@ function ActiveSessionComp({ setSync, setBranches, currentBranch }: any) {
   };
 
   (window as any).refreshBranches = () => loadBranches();
+  (window as any).applyMergedElements = async (elements: any[]) => {
+    if (!excalidrawAPI.current) return;
+    const appState = excalidrawAPI.current.getAppState();
+    excalidrawAPI.current.updateScene({ elements, appState });
+    await saveToSessionFile(elements, appState, currentBranch);
+  };
 
   const handleAutoSave = (elements: readonly OrderedExcalidrawElement[], appState: any) => {
     if (!isLoaded) return;
@@ -179,6 +197,13 @@ export default function ActiveSession() {
   const [branchModalOpen, setBranchModalOpen] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
+  const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [baseBranch, setBaseBranch] = useState<string | null>(null);
+  const [compareBranch, setCompareBranch] = useState<string | null>(null);
+  const [diffEntries, setDiffEntries] = useState<DiffEntry[]>([]);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const [isDiffLoading, setIsDiffLoading] = useState(false);
+  const [mergedElements, setMergedElements] = useState<any[]>([]);
 
   const handleCreateBranch = async () => {
     if (!newBranchName.trim()) return;
@@ -200,6 +225,51 @@ export default function ActiveSession() {
   };
 
   const filteredBranches = availableBranches.filter(b => b.label.toLowerCase().includes(branchSearch.toLowerCase()));
+
+  const openDiffModal = () => {
+    const fallbackBranch = currentBranch || "data";
+    const incomingBranch = availableBranches.find((branch) => branch.value !== fallbackBranch)?.value || fallbackBranch;
+    setBaseBranch(fallbackBranch);
+    setCompareBranch(incomingBranch);
+    setDiffEntries([]);
+    setDiffError(null);
+    setDiffModalOpen(true);
+  };
+
+  const loadBranchDoc = async (branch: string): Promise<ExcalidrawDoc> => {
+    const content = await readTextFile(`InkCaliber/diagrams/${sessionFile}/${branch}.excalidraw`, { baseDir: BaseDirectory.Document });
+    return JSON.parse(content);
+  };
+
+  const handleCompareBranches = async () => {
+    if (!sessionFile || !baseBranch || !compareBranch) return;
+    if (baseBranch === compareBranch) {
+      setDiffError("Please choose two different branches.");
+      return;
+    }
+
+    try {
+      setIsDiffLoading(true);
+      setDiffError(null);
+      const [baseDoc, compareDoc] = await Promise.all([loadBranchDoc(baseBranch), loadBranchDoc(compareBranch)]);
+      setDiffEntries(buildDiffEntries(baseDoc.elements || [], compareDoc.elements || []));
+      setMergedElements(mergeElements(baseDoc.elements || [], compareDoc.elements || []));
+    } catch (error) {
+      setDiffError("Could not load one of the branches for comparison.");
+    } finally {
+      setIsDiffLoading(false);
+    }
+  };
+
+  const applyMergeToCurrentBranch = async () => {
+    if (!(window as any).applyMergedElements || mergedElements.length === 0) return;
+    await (window as any).applyMergedElements(mergedElements);
+    setDiffModalOpen(false);
+  };
+
+  const addedCount = diffEntries.filter((entry) => entry.type === "added").length;
+  const removedCount = diffEntries.filter((entry) => entry.type === "removed").length;
+  const modifiedCount = diffEntries.filter((entry) => entry.type === "modified").length;
 
   return (
     <Shell menus={
@@ -242,6 +312,8 @@ export default function ActiveSession() {
               ))}
             </ScrollArea.Autosize>
             <Menu.Divider />
+            <Menu.Item onClick={openDiffModal}><Text size="xs" fw={600}>Compare & Merge</Text></Menu.Item>
+            <Menu.Divider />
             <Menu.Item c="violet" leftSection={<HugeiconsIcon icon={PlusSignFreeIcons} size={14} />} onClick={() => setBranchModalOpen(true)}><Text size="xs" fw={600}>New Branch</Text></Menu.Item>
           </Menu.Dropdown>
         </Menu>
@@ -254,6 +326,46 @@ export default function ActiveSession() {
           <Text size="sm" c="dimmed">Clones the current canvas into a new version in your Omnilink folder.</Text>
           <TextInput label="Branch Name" placeholder="e.g. concept-v2" value={newBranchName} onChange={(e) => setNewBranchName(e.target.value)} autoFocus />
           <Button color="violet" onClick={handleCreateBranch} fullWidth>Confirm Branch</Button>
+        </Stack>
+      </Modal>
+
+      <Modal opened={diffModalOpen} onClose={() => setDiffModalOpen(false)} title="Branch Diff & Merge" size="lg" centered>
+        <Stack>
+          <Text size="sm" c="dimmed">Compare two branches like GitHub and merge the incoming result into your currently open branch.</Text>
+          <Group grow>
+            <Select label="Base branch" data={availableBranches} value={baseBranch} onChange={setBaseBranch} />
+            <Select label="Incoming branch" data={availableBranches} value={compareBranch} onChange={setCompareBranch} />
+          </Group>
+          <Button variant="light" color="violet" onClick={handleCompareBranches} loading={isDiffLoading}>Run Diff</Button>
+
+          {diffError && <Alert color="red">{diffError}</Alert>}
+
+          {diffEntries.length > 0 && (
+            <>
+              <Group>
+                <Badge color="green" variant="light">Added: {addedCount}</Badge>
+                <Badge color="red" variant="light">Removed: {removedCount}</Badge>
+                <Badge color="blue" variant="light">Modified: {modifiedCount}</Badge>
+              </Group>
+              <Divider />
+              <ScrollArea.Autosize mah={260}>
+                <Stack gap="xs">
+                  {diffEntries.map((entry) => (
+                    <Group key={entry.id} justify="space-between" style={{ border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8, padding: 10 }}>
+                      <Text size="sm" ff="monospace">{entry.id.slice(0, 12)}…</Text>
+                      <Group gap={8}>
+                        <Badge variant="outline">{entry.elementType}</Badge>
+                        <Badge color={entry.type === "added" ? "green" : entry.type === "removed" ? "red" : "blue"}>
+                          {entry.type}
+                        </Badge>
+                      </Group>
+                    </Group>
+                  ))}
+                </Stack>
+              </ScrollArea.Autosize>
+              <Button color="violet" onClick={applyMergeToCurrentBranch}>Merge into {formatBranchName(currentBranch)}</Button>
+            </>
+          )}
         </Stack>
       </Modal>
     </Shell>
