@@ -3,16 +3,17 @@ import { useEditor } from "@tiptap/react";
 import { RichTextEditor, Link, } from "@mantine/tiptap";
 import { useSearchParams, useNavigate } from "react-router";
 import { writeTextFile, readTextFile, mkdir, BaseDirectory, rename, stat, readDir } from "@tauri-apps/plugin-fs";
-import { TextInput, Group, Box, ActionIcon, Tooltip, Stack, Paper, Menu, Portal, Divider, Modal, Button, Text, SimpleGrid, Card } from "@mantine/core";
+import { TextInput, Group, Box, ActionIcon, Tooltip, Stack, Paper, Menu, Portal, Divider, Modal, Text, SimpleGrid, Card } from "@mantine/core";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { ArrowLeft01FreeIcons, FloppyDiskFreeIcons, Loading01FreeIcons, AlertCircle, Copy01FreeIcons, Scissor01FreeIcons, ClipboardFreeIcons, TextBoldFreeIcons, TextItalicFreeIcons, EraserFreeIcons, SquareFreeIcons, Link01FreeIcons, Cancel01FreeIcons, Search01FreeIcons } from "@hugeicons/core-free-icons";
+import { ArrowLeft01FreeIcons, FloppyDiskFreeIcons, Loading01FreeIcons, AlertCircle, Copy01FreeIcons, Scissor01FreeIcons, ClipboardFreeIcons, TextBoldFreeIcons, TextItalicFreeIcons, EraserFreeIcons, SquareFreeIcons, Link01FreeIcons } from "@hugeicons/core-free-icons";
 import { Shell } from "../../components/shell";
-import { getStoredTheme, setStoredTheme } from "../../theme";
+import { getStoredTheme } from "../../theme";
 import StarterKit from '@tiptap/starter-kit';
 import Highlight from '@tiptap/extension-highlight';
 import TextAlign from '@tiptap/extension-text-align';
 import Superscript from '@tiptap/extension-superscript';
 import SubScript from '@tiptap/extension-subscript';
+import { syncPathToGitHub } from "../../services/github-sync";
 
 
 export default function NoteEditor() {
@@ -24,12 +25,11 @@ export default function NoteEditor() {
   const [originalFileName, setOriginalFileName] = useState(initialFile || "");
   const [syncStatus, setSyncStatus] = useState<"saved" | "syncing" | "error" | "unsaved">("saved");
   const folder = "InkCaliber/notes";
-  const [theme, setTheme] = useState(getStoredTheme().theme);
+  const [theme] = useState(getStoredTheme().theme);
 
   // Diagram linking state
   const [diagramModalOpened, setDiagramModalOpened] = useState(false);
   const [availableDiagrams, setAvailableDiagrams] = useState<any[]>([]);
-  const [diagramSearch, setDiagramSearch] = useState("");
 
 
   // Refs for async access to avoid stale closures
@@ -48,7 +48,7 @@ export default function NoteEditor() {
       shouldRerenderOnTransaction: true,
       editorProps: {
         handleDOMEvents: {
-            click: (view, event) => {
+            click: (_view, event) => {
                 const target = event.target as HTMLElement;
                 const link = target.closest('a');
                 if (link && link.getAttribute('href')?.startsWith('/diagrams/')) {
@@ -195,6 +195,24 @@ export default function NoteEditor() {
       setDiagramModalOpened(true);
   };
 
+  const handleGitHubSync = async () => {
+    const targetName = fileNameRef.current || originalFileNameRef.current;
+    if (!targetName) {
+      alert("Please give the note a title before syncing.");
+      return;
+    }
+
+    try {
+      setSyncStatus("syncing");
+      await syncPathToGitHub(`notes/${targetName}.json`);
+      setSyncStatus("saved");
+    } catch (error: any) {
+      console.error("GitHub sync failed", error);
+      setSyncStatus("error");
+      alert(`GitHub sync failed: ${error}`);
+    }
+  };
+
   const insertDiagramLink = (diagramName: string) => {
       if (!editor) return;
       const href = `/diagrams/active?file=${encodeURIComponent(diagramName)}`;
@@ -228,7 +246,7 @@ export default function NoteEditor() {
             </Tooltip>
              <Box style={{ width: '60%', height: '1px', backgroundColor: 'var(--mantine-color-gray-3)' }} />
              <Tooltip color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'blue' : 'green'} label={`Sync: ${syncStatus}`} position="right">
-                <ActionIcon size="lg" variant="light" color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'blue' : 'green'} radius="md">
+                <ActionIcon size="lg" variant="light" color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'blue' : 'green'} radius="md" onClick={handleGitHubSync}>
                     <HugeiconsIcon icon={syncStatus === 'syncing' ? Loading01FreeIcons : syncStatus === 'error' ? AlertCircle : FloppyDiskFreeIcons} />
                 </ActionIcon>
             </Tooltip>

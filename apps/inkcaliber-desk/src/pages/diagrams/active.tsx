@@ -20,6 +20,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Shell } from "../../components/shell";
 import { buildDiffEntries, mergeElements } from "./merge-utils";
+import { syncPathToGitHub } from "../../services/github-sync";
 
 type SyncStatus = "saved" | "syncing" | "error" | "loading";
 
@@ -267,6 +268,23 @@ export default function ActiveSession() {
     setDiffModalOpen(false);
   };
 
+  const handleGitHubSync = async () => {
+    if (!sessionFile) {
+      alert("Please create or open a diagram before syncing.");
+      return;
+    }
+
+    try {
+      setSyncStatus("syncing");
+      await syncPathToGitHub(`diagrams/${sessionFile}/${currentBranch}.excalidraw`);
+      setSyncStatus("saved");
+    } catch (error: any) {
+      console.error("GitHub sync failed", error);
+      setSyncStatus("error");
+      alert(`GitHub sync failed: ${error}`);
+    }
+  };
+
   const addedCount = diffEntries.filter((entry) => entry.type === "added").length;
   const removedCount = diffEntries.filter((entry) => entry.type === "removed").length;
   const modifiedCount = diffEntries.filter((entry) => entry.type === "modified").length;
@@ -280,7 +298,7 @@ export default function ActiveSession() {
 
         {/* Sync Indicator */}
         <Tooltip color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'violet' : 'green'} label={`Sync: ${syncStatus}`} position="right">
-          <ActionIcon size="lg" variant="light" color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'violet' : 'green'} radius="md">
+          <ActionIcon size="lg" variant="light" color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'violet' : 'green'} radius="md" onClick={handleGitHubSync}>
             <HugeiconsIcon icon={syncStatus === 'syncing' ? Loading01FreeIcons : syncStatus === 'error' ? AlertCircle : FloppyDiskFreeIcons} />
           </ActionIcon>
         </Tooltip>
