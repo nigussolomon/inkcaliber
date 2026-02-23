@@ -12,6 +12,7 @@ import '@mantine/spotlight/styles.css';
 import { Shell } from "../../components/shell";
 import { getStoredTheme } from "../../theme";
 import { AIProvider, createAIService, getAPIKey, Message as AIMessage } from "../../services/ai-service";
+import { syncPathToGitHub } from "../../services/github-sync";
 
 interface Message {
   role: "user" | "assistant";
@@ -464,6 +465,7 @@ export default function ActiveChat() {
     setAiGenerating(true);
     try {
       const currentPrompt = systemPrompts.find(p => p.id === chatData.systemPrompt);
+
       const aiResponse = await getAIResponse(
         userMessage.content,
         chatData.messages, 
@@ -615,6 +617,24 @@ export default function ActiveChat() {
     }
   };
 
+  const handleGitHubSync = async () => {
+    const targetName = fileNameRef.current || originalFileNameRef.current;
+    if (!targetName || !provider) {
+      alert("Please create or open a chat before syncing.");
+      return;
+    }
+
+    try {
+      setSyncStatus("syncing");
+      await syncPathToGitHub(`chat/${provider}/${targetName}.json`);
+      setSyncStatus("saved");
+    } catch (error: any) {
+      console.error("GitHub sync failed", error);
+      setSyncStatus("error");
+      alert(`GitHub sync failed: ${error}`);
+    }
+  };
+
   const currentPrompt = systemPrompts.find(p => p.id === chatData.systemPrompt);
 
   return (
@@ -627,7 +647,7 @@ export default function ActiveChat() {
         </Tooltip>
         <Box style={{ width: '60%', height: '1px', backgroundColor: 'var(--mantine-color-gray-3)' }} />
         <Tooltip color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'blue' : 'green'} label={`Sync: ${syncStatus}`} position="right">
-          <ActionIcon size="lg" variant="light" color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'blue' : 'green'} radius="md">
+          <ActionIcon size="lg" variant="light" color={syncStatus === 'error' ? 'red' : syncStatus === 'syncing' ? 'blue' : 'green'} radius="md" onClick={handleGitHubSync}>
             <HugeiconsIcon icon={syncStatus === 'syncing' ? Loading01FreeIcons : syncStatus === 'error' ? AlertCircle : FloppyDiskFreeIcons} />
           </ActionIcon>
         </Tooltip>
